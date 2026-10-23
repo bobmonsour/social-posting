@@ -957,7 +957,38 @@
     return s.replace(/^(https?:\/\/)www\./, "$1");
   }
 
+  // Checks the files on disk (via /editor/check-url), not this tab's copy of
+  // the data, which goes stale when the files change after the page loads.
+  // Falls back to the in-page copy if the request fails.
+  // Resolves to null or { Type, Title, sources }.
   function findDuplicateLink(link) {
+    if (!link) return Promise.resolve(null);
+    return fetch("/editor/check-url", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: link })
+    })
+      .then((r) => {
+        if (!r.ok) throw new Error("check-url failed");
+        return r.json();
+      })
+      .then((data) => {
+        const found = data.found || [];
+        if (found.length === 0) return null;
+        const db = found.find((f) => f.source === "bundledb.json");
+        const sc = found.find((f) => f.source === "showcase-data.json");
+        const match = db
+          ? { Type: db.type, Title: db.title }
+          : { Type: "site", Title: sc.title };
+        match.sources = [];
+        if (db) match.sources.push("bundledb.json");
+        if (sc) match.sources.push("showcase-data.json");
+        return match;
+      })
+      .catch(() => findDuplicateLinkLocal(link));
+  }
+
+  function findDuplicateLinkLocal(link) {
     if (!link) return null;
     const normalized = normalizeLink(link);
     const sources = [];
@@ -1746,8 +1777,10 @@
       const linkField = document.getElementById("field-Link");
       if (linkField) {
         linkField.addEventListener("blur", () => {
-          const dup = findDuplicateLink(linkField.value);
-          if (dup) showDuplicateLinkWarning(linkField.value, dup);
+          const link = linkField.value;
+          findDuplicateLink(link).then((dup) => {
+            if (dup) showDuplicateLinkWarning(link, dup);
+          });
         });
       }
     }
@@ -2319,15 +2352,28 @@
 
     const item = collectFormValues();
 
-    // Block save if link is a duplicate (create mode)
+    // Block save if link is a duplicate (create mode). Buttons stay disabled
+    // while the check runs so a second click can't start a second save.
     if (isCreate && item.Link) {
-      const dup = findDuplicateLink(item.Link);
-      if (dup) {
-        showDuplicateLinkWarning(item.Link, dup);
-        return;
-      }
+      btnSave.disabled = true;
+      btnSaveEnd.disabled = true;
+      btnSaveDeploy.disabled = true;
+      findDuplicateLink(item.Link).then((dup) => {
+        btnSave.disabled = false;
+        btnSaveEnd.disabled = false;
+        btnSaveDeploy.disabled = false;
+        if (dup) {
+          showDuplicateLinkWarning(item.Link, dup);
+          return;
+        }
+        finishSave(item, isCreate, onSuccess);
+      });
+      return;
     }
+    finishSave(item, isCreate, onSuccess);
+  }
 
+  function finishSave(item, isCreate, onSuccess) {
     // Check for author-level propagation (edit mode only)
     const propagate = isCreate ? [] : buildPropagation(item);
     let doPropagate = false;
