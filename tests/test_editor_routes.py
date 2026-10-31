@@ -148,6 +148,8 @@ def test_editor_save_create_site(client, app, monkeypatch):
     assert len(showcase) == 1
     assert showcase[0]["title"] == "New Site"
     assert showcase[0]["screenshotpath"] == "/screenshots/new.jpg"
+    # empty leaderboard link is omitted, not stored as ""
+    assert "leaderboardLink" not in showcase[0]
 
 
 def test_editor_save_creates_backup(client, app):
@@ -195,6 +197,8 @@ def test_editor_save_edit_site_syncs_showcase(client, app, sample_bundledb, samp
     showcase = _read_json(app.config["SHOWCASE_PATH"])
     assert showcase[0]["title"] == "Updated Site"
     assert showcase[0]["screenshotpath"] == "/screenshots/updated.jpg"
+    # clearing the leaderboard link removes the key
+    assert "leaderboardLink" not in showcase[0]
 
 
 def test_editor_save_edit_propagation(client, app):
@@ -305,6 +309,8 @@ def test_editor_save_showcase_only_persists_og_image_path(client, app):
     saved = _read_json(app.config["SHOWCASE_PATH"])
     assert saved[0]["screenshotpath"] == "/screenshots/showcase-only-dev-large.jpg"
     assert saved[0]["ogImagePath"] == "/og-images/showcase-only-dev-og.jpg"
+    # an existing empty leaderboard key is dropped on save
+    assert "leaderboardLink" not in saved[0]
 
 
 # --- POST /editor/delete-preview ---

@@ -178,9 +178,9 @@ Blog posts:
 ## Leaderboard Link Check
 
 `services/leaderboard.py`:
-- `check_leaderboard_link(url)` probes `https://www.11ty.dev/speedlify/<normalized-domain>` to check if a site appears on the 11ty Speedlify Leaderboard.
-- Normalizes hostname: strips `www.`, replaces `.` and `/` with `-`. Tries variations with/without `www-` prefix and trailing slash.
-- Returns the leaderboard URL string if found (HTTP 200), or `None`.
+- `check_leaderboard_link(url)` probes `https://www.speedlify.dev/site/<slug>/` to check if a site appears on the Speedlify leaderboard (moved from `www.11ty.dev/speedlify/` in Oct 2026).
+- Slug follows Speedlify's rule (`speedlify_slug`): a literal `-` becomes `--`, any other punctuation run becomes `-`. Tries host+path (if any) then host, as given first and then with `www.` toggled.
+- Redirects are not followed — only a direct HTTP 200 counts (old 11ty.dev URLs redirect to a group page that returns 200). Returns the leaderboard URL string if found, or `None`.
 - `POST /editor/leaderboard` endpoint.
 - `leaderboardLink` is stored only in `showcase-data.json` (same pattern as `screenshotpath`).
 - Fetched in parallel with favicon, screenshot, and description in the site fetch flow.

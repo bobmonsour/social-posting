@@ -1,47 +1,61 @@
+import re
 from urllib.parse import urlparse
 
 import requests
 
+BASE = "https://www.speedlify.dev/site/"
+
+
+def speedlify_slug(text):
+    """Slugify the way speedlify.dev names its site pages.
+
+    A literal hyphen becomes "--"; any other run of non-alphanumeric
+    characters becomes a single "-". E.g. "nicolas-hoizey.com" ->
+    "nicolas--hoizey-com", "alprado.com/icons" -> "alprado-com-icons".
+    """
+    parts = text.lower().split("-")
+    parts = [re.sub(r"[^a-z0-9]+", "-", p) for p in parts]
+    return "--".join(parts).strip("-")
+
+
+def _candidates(url):
+    parsed = urlparse(url if "://" in url else "https://" + url)
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return []
+    path = parsed.path.strip("/")
+    bare = host.removeprefix("www.")
+    hosts = [host, bare] if host.startswith("www.") else [host, "www." + host]
+
+    slugs = []
+    for h in hosts:
+        if path:
+            slugs.append(speedlify_slug(f"{h}/{path}"))
+        slugs.append(speedlify_slug(h))
+    return list(dict.fromkeys(slugs))
+
 
 def check_leaderboard_link(url):
-    """Check if a site appears on the 11ty Speedlify Leaderboard.
+    """Check if a site appears on the Speedlify leaderboard (speedlify.dev).
 
-    Normalizes the domain and probes the leaderboard URL with variations.
+    Probes https://www.speedlify.dev/site/<slug>/ for the URL with and
+    without www (and with its path, if any). Only a direct 200 counts:
+    redirects are not followed, because unknown pages on the old
+    11ty.dev/speedlify URLs redirect to a group page that returns 200.
     Returns the leaderboard URL string if found, or None.
     """
     try:
-        parsed = urlparse(url)
-        hostname = parsed.netloc or parsed.path
+        candidates = _candidates(url) if url else []
     except Exception:
         return None
 
-    if not hostname:
-        return None
-
-    # Strip www. prefix
-    bare = hostname.lower().removeprefix("www.")
-
-    # Normalize: replace dots and slashes with hyphens
-    slug = bare.replace(".", "-").replace("/", "-").rstrip("-")
-
-    # Try variations: bare domain and with www
-    candidates = [slug]
-    www_slug = "www-" + slug
-    if not hostname.lower().startswith("www."):
-        candidates.append(www_slug)
-    else:
-        candidates.insert(0, www_slug)
-
-    base = "https://www.11ty.dev/speedlify/"
-
-    for candidate in candidates:
-        for suffix in ["", "/"]:
-            probe_url = base + candidate + suffix
-            try:
-                resp = requests.head(probe_url, timeout=10, allow_redirects=True)
-                if resp.status_code == 200:
-                    return base + candidate + "/"
-            except Exception:
-                continue
+    for slug in candidates:
+        probe_url = BASE + slug + "/"
+        try:
+            resp = requests.head(probe_url, timeout=10, allow_redirects=False)
+            if resp.status_code == 200:
+                return probe_url
+        except Exception:
+            continue
 
     return None

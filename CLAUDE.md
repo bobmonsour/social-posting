@@ -39,7 +39,7 @@ social-posting/
 │   ├── favicon.py          # Multi-strategy favicon fetching (existing/Google API/HTML extraction)
 │   ├── description.py      # Multi-source meta description extraction (mirrors getdescription.js)
 │   ├── rss_link.py         # RSS/Atom feed URL discovery (mirrors getrsslink.js)
-│   ├── leaderboard.py      # 11ty Speedlify Leaderboard link check
+│   ├── leaderboard.py      # Speedlify leaderboard (speedlify.dev) link check
 │   ├── bwe_list.py         # Parse/modify built-with-eleventy.md (to-post/posted lists)
 │   ├── slugify.py          # Python port of @sindresorhus/slugify (shared by editor auto-slugify and insights)
 │   ├── insights.py         # Generate insightsdata.json + CSV files (ported from generate-insights.js)

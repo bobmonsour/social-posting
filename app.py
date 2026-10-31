@@ -1044,7 +1044,10 @@ def editor_save():
         sc_entry["favicon"] = item.get("favicon", "")
         sc_entry["screenshotpath"] = item.get("screenshotpath", "")
         sc_entry["ogImagePath"] = derive_og_image_path(sc_entry["screenshotpath"])
-        sc_entry["leaderboardLink"] = item.get("leaderboardLink", "")
+        if item.get("leaderboardLink"):
+            sc_entry["leaderboardLink"] = item["leaderboardLink"]
+        else:
+            sc_entry.pop("leaderboardLink", None)
         if item.get("Skip"):
             sc_entry["Skip"] = True
         else:
@@ -1081,8 +1084,9 @@ def editor_save():
                         "favicon": item.get("favicon", ""),
                         "screenshotpath": screenshotpath,
                         "ogImagePath": derive_og_image_path(screenshotpath),
-                        "leaderboardLink": leaderboard_link,
                     }
+                    if leaderboard_link:
+                        showcase_entry["leaderboardLink"] = leaderboard_link
                     with open(_get_path("SHOWCASE_PATH"), "r") as f:
                         showcase_data = json.load(f)
                     showcase_data.insert(0, showcase_entry)
@@ -1133,7 +1137,10 @@ def editor_save():
                                 sc_entry[key] = item.get(bundledb_key, "")
                             sc_entry["screenshotpath"] = screenshotpath
                             sc_entry["ogImagePath"] = derive_og_image_path(screenshotpath)
-                            sc_entry["leaderboardLink"] = leaderboard_link
+                            if leaderboard_link:
+                                sc_entry["leaderboardLink"] = leaderboard_link
+                            else:
+                                sc_entry.pop("leaderboardLink", None)
                             sc_entry["date"] = item.get("Date", "")[:10]
                             sc_entry["formattedDate"] = item.get("formattedDate", "")
                             if item.get("Skip"):
