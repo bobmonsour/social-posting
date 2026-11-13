@@ -1578,6 +1578,36 @@ def editor_prebuild_sync():
 
 ELEVENTY_PROJECT_DIR = "/Users/Bob/Dropbox/Docs/Sites/11tybundle/11tybundle.dev"
 
+
+def _npm_env():
+    """Return an environment whose PATH puts nvm's default Node first.
+
+    The app doesn't inherit nvm's shell setup, so plain `npm` would otherwise
+    resolve to the older system Node in /usr/local/bin. Resolved per call so a
+    new `nvm alias default` takes effect without restarting the app.
+    """
+    env = os.environ.copy()
+    versions_dir = os.path.expanduser("~/.nvm/versions/node")
+    try:
+        installed = [d for d in os.listdir(versions_dir) if d.startswith("v")]
+    except OSError:
+        return env
+    if not installed:
+        return env
+
+    def version_key(name):
+        return tuple(int(p) if p.isdigit() else 0 for p in name[1:].split("."))
+
+    try:
+        with open(os.path.expanduser("~/.nvm/alias/default")) as f:
+            alias = f.read().strip().lstrip("v")
+    except OSError:
+        alias = ""
+    matches = [d for d in installed if d[1:] == alias or d[1:].startswith(alias + ".")] if alias else []
+    chosen = max(matches or installed, key=version_key)
+    env["PATH"] = os.path.join(versions_dir, chosen, "bin") + os.pathsep + env.get("PATH", "")
+    return env
+
 @app.route("/editor/run-latest", methods=["POST"])
 def editor_run_latest():
     """Start 'npm run latest' in the 11tybundle.dev project and wait for the server to be ready."""
@@ -1600,6 +1630,7 @@ def editor_run_latest():
         proc = subprocess.Popen(
             ["npm", "run", "latest"],
             cwd=ELEVENTY_PROJECT_DIR,
+            env=_npm_env(),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -1675,6 +1706,7 @@ def editor_deploy():
         result = subprocess.run(
             ["npm", "run", "deploy"],
             cwd=ELEVENTY_PROJECT_DIR,
+            env=_npm_env(),
             capture_output=True,
             text=True,
             timeout=120,
