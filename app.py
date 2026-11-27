@@ -1875,87 +1875,35 @@ def db_mgmt_sveltiacms_check():
     import requests as req
 
     try:
-        # Step 1: Fetch the showcase HTML page to get the hash map
-        resp = req.get("https://sveltiacms.app/en/showcase?framework=eleventy", timeout=15)
+        # Step 1: Fetch the showcase page. The site is built with Astro: the
+        # HTML only server-renders the first batch of cards ("Load More" adds
+        # the rest client-side), so the full dataset has to come from the
+        # ShowcaseList client script the page loads.
+        resp = req.get("https://sveltiacms.app/showcase", timeout=15)
         resp.raise_for_status()
         html = resp.text
 
-        # Locate the lean.js page module for en_showcase.md. VitePress v2
-        # (2.0.0-alpha.19+) preloads it directly and no longer inlines the hash
-        # map in the page, so try the preload hint first and fall back to the
-        # hash map -- inline (VitePress v1) or in the metadata chunk (v2).
-        data_url = None
+        script_match = re.search(r'src="(/_astro/ShowcaseList[^"]*\.js)"', html)
+        if not script_match:
+            return jsonify({"error": "Could not find the ShowcaseList script in the SveltiaCMS showcase page. The site structure may have changed."}), 502
 
-        preload = re.search(r'href="(/assets/en_showcase\.md\.[^"]+\.lean\.js)"', html)
-        if preload:
-            data_url = "https://sveltiacms.app" + preload.group(1)
-        else:
-            hash_map_js = html
-            if "__VP_HASH_MAP__" not in hash_map_js:
-                meta_match = re.search(
-                    r'<script[^>]+src="(/assets/chunks/metadata\.[^"]+\.js)"', html
-                )
-                if not meta_match:
-                    return jsonify({"error": "Could not find the en_showcase.md lean.js preload or a metadata chunk in the SveltiaCMS page. The site structure may have changed."}), 502
-                meta_resp = req.get("https://sveltiacms.app" + meta_match.group(1), timeout=15)
-                meta_resp.raise_for_status()
-                hash_map_js = meta_resp.text
+        # Step 2: Fetch the script and pull out the site array, which is
+        # inlined as JSON.parse(`[...]`) -- a JS template literal.
+        script_resp = req.get("https://sveltiacms.app" + script_match.group(1), timeout=15)
+        script_resp.raise_for_status()
+        # Served without a charset, so requests would guess Latin-1 and
+        # mangle non-ASCII names (e.g. "på" -> "pÃ¥").
+        script_resp.encoding = "utf-8"
+        js_text = script_resp.text
 
-            match = re.search(
-                r'window\.__VP_HASH_MAP__\s*=\s*JSON\.parse\("(.+?)"\)', hash_map_js
-            )
-            if not match:
-                return jsonify({"error": "Could not find __VP_HASH_MAP__ in SveltiaCMS page. The site structure may have changed."}), 502
+        data_match = re.search(r"JSON\.parse\(`(\[(?:[^`\\]|\\.)*)`\)", js_text, re.DOTALL)
+        if not data_match:
+            return jsonify({"error": "Could not find the site data in the SveltiaCMS ShowcaseList script. The site structure may have changed."}), 502
 
-            try:
-                hash_map = json.loads(match.group(1).replace('\\"', '"'))
-            except json.JSONDecodeError:
-                return jsonify({"error": "Could not parse __VP_HASH_MAP__ JSON. The format may have changed."}), 502
-
-            showcase_hash = hash_map.get("en_showcase.md")
-            if not showcase_hash:
-                return jsonify({"error": "No hash found for en_showcase.md in __VP_HASH_MAP__."}), 502
-
-            data_url = f"https://sveltiacms.app/assets/en_showcase.md.{showcase_hash}.lean.js"
-
-        # Step 2: Fetch the lean.js page module
-        data_resp = req.get(data_url, timeout=15)
-        data_resp.raise_for_status()
-        js_text = data_resp.text
-
-        # The site array is no longer inlined in the lean.js (it now holds only
-        # page metadata). It lives in a separate chunk imported by the lean.js,
-        # e.g. import { s as sites } from "./chunks/showcase-sites.<hash>.js"
-        chunk_match = re.search(
-            r'from\s+"(\./chunks/showcase-sites\.[^"]+\.js)"', js_text
-        )
-        if not chunk_match:
-            return jsonify({"error": "Could not find the showcase-sites chunk import in the SveltiaCMS data file. The site structure may have changed."}), 502
-
-        chunk_url = "https://sveltiacms.app/assets/" + chunk_match.group(1).lstrip("./")
-        chunk_resp = req.get(chunk_url, timeout=15)
-        chunk_resp.raise_for_status()
-        js_text = chunk_resp.text
-
-        # Extract the JSON array from JSON.parse(...). The build emits the array
-        # as a JS string literal, which may be single- or double-quoted depending
-        # on the bundler version:
-        #   JSON.parse('[{"name":"..."}]')      -> inner " are raw, ' are escaped
-        #   JSON.parse("[{\"name\":\"...\"}]")  -> inner " are escaped
-        single_match = re.search(r"JSON\.parse\('((?:[^'\\]|\\.)*)'\)", js_text, re.DOTALL)
-        double_match = re.search(r'JSON\.parse\("((?:[^"\\]|\\.)*)"\)', js_text, re.DOTALL)
-        if single_match:
-            raw_json = single_match.group(1).replace("\\'", "'")
-        elif double_match:
-            # A double-quoted JS string literal uses JSON's own escape rules,
-            # so decoding it as a JSON string yields the array text.
-            try:
-                raw_json = json.loads('"' + double_match.group(1) + '"')
-            except json.JSONDecodeError:
-                return jsonify({"error": "Could not decode the showcase-sites string literal."}), 502
-        else:
-            return jsonify({"error": "Could not extract JSON data from the SveltiaCMS showcase-sites chunk."}), 502
-
+        # A template literal only needs \\, \` and \$ escaped; undo those to
+        # get the JSON text. (JSON's own escapes, e.g. \n, are written as \\n
+        # in the literal, so they come out intact.)
+        raw_json = re.sub(r"\\([\\`$])", r"\1", data_match.group(1))
         try:
             sites = json.loads(raw_json)
         except json.JSONDecodeError:
@@ -1974,25 +1922,20 @@ def db_mgmt_sveltiacms_check():
             u = re.sub(r"^(https://)www\.", r"\1", u)
             return u
 
+        # If either file can't be read, stop: carrying on would offer sites
+        # that are already in the Bundle as new.
         existing_urls = set()
-        try:
-            with open(_get_path("SHOWCASE_PATH"), "r") as f:
-                showcase_data = json.load(f)
-            for entry in showcase_data:
-                url = _normalize_url(entry.get("link"))
+        for path_key, field in (("SHOWCASE_PATH", "link"), ("BUNDLEDB_PATH", "Link")):
+            path = _get_path(path_key)
+            try:
+                with open(path, "r") as f:
+                    entries = json.load(f)
+            except (OSError, json.JSONDecodeError) as e:
+                return jsonify({"error": f"Could not read {os.path.basename(path)} to check for duplicates: {e}"}), 500
+            for entry in entries:
+                url = _normalize_url(entry.get(field))
                 if url:
                     existing_urls.add(url)
-        except Exception:
-            pass
-        try:
-            with open(_get_path("BUNDLEDB_PATH"), "r") as f:
-                bundledb_data = json.load(f)
-            for entry in bundledb_data:
-                url = _normalize_url(entry.get("Link"))
-                if url:
-                    existing_urls.add(url)
-        except Exception:
-            pass
 
         # Also filter out sites already in sveltiacms-sites.json queue, and
         # mark queued sites that have since been added to either DB as skipped
