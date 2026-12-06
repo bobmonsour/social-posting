@@ -75,6 +75,8 @@
                 linkProgress.textContent = 'Starting...';
             } else if (state.phase === 'recheck') {
                 linkProgress.textContent = 'Rechecking ' + fmt(state.done) + ' of ' + fmt(state.total) + ' failures';
+            } else if (state.phase === 'generator') {
+                linkProgress.textContent = 'Reading generator tags: ' + fmt(state.done) + ' of ' + fmt(state.total) + ' offsite redirects';
             } else {
                 linkProgress.textContent = fmt(state.done) + ' of ' + fmt(state.total) + ' sites tested';
             }

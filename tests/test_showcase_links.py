@@ -8,6 +8,9 @@ from urllib3.exceptions import MaxRetryError, NameResolutionError
 from services.showcase_links import (
     HEADERS,
     check_link,
+    fetch_generator,
+    parse_generator,
+    strip_query,
     generate_report,
     is_offsite,
     load_results,
@@ -353,3 +356,73 @@ class TestReport:
 def test_summary_line():
     line = summary_line({"checked": 10, "ok": 6, "dead": 1, "failing": 1, "review": 1, "blocked": 1})
     assert line.startswith("Checked 10 sites: 6 ok, 1 dead")
+
+
+class TestGenerator:
+    @pytest.mark.parametrize("tag,expected", [
+        ('<meta name="generator" content="Eleventy v3.1.2">', ("eleventy", "Eleventy v3.1.2")),
+        ('<meta name="Generator" content="Eleventy (Build Awesome) v4.0.0">',
+         ("eleventy", "Eleventy (Build Awesome) v4.0.0")),
+        ('<meta name="generator" content="Build Awesome v5.0.0">', ("eleventy", "Build Awesome v5.0.0")),
+        ('<meta name="generator" content="One Starter (https://starter.buildawesome.one/)">',
+         ("eleventy", "One Starter (https://starter.buildawesome.one/)")),
+        ('<meta name="generator" content="BuildAwesome 5">', ("eleventy", "BuildAwesome 5")),
+        ('<meta name="generator" content="build-awesome">', ("eleventy", "build-awesome")),
+        ('<meta content="11ty" name="generator">', ("eleventy", "11ty")),
+        ('<meta name="generator" content="WordPress 6.4">', ("other", "WordPress 6.4")),
+        ('<meta name="description" content="Eleventy blog">', ("none", None)),
+        ("", ("none", None)),
+    ])
+    def test_parse(self, tag, expected):
+        assert parse_generator(f"<html><head>{tag}</head><body></body></html>") == expected
+
+    def test_eleventy_wins_among_several(self):
+        html = ('<meta name="generator" content="Astro v4">'
+                '<meta name="generator" content="Eleventy v2.0.1">')
+        assert parse_generator(html) == ("eleventy", "Eleventy v2.0.1")
+
+    @responses.activate
+    def test_fetch(self):
+        responses.add(responses.GET, "https://new.com/",
+                      body='<html><head><meta name="generator" content="Eleventy v3.0.0"></head></html>')
+        assert fetch_generator("https://new.com/") == {"generator": "eleventy", "generator_name": "Eleventy v3.0.0"}
+        assert responses.calls[0].request.headers["User-Agent"] == HEADERS["User-Agent"]
+
+    @responses.activate
+    def test_fetch_failure_is_unknown(self):
+        responses.add(responses.GET, "https://new.com/", body=requests.exceptions.ConnectionError("x"))
+        responses.add(responses.GET, "https://gone.com/", status=500)
+        assert fetch_generator("https://new.com/")["generator"] == "unknown"
+        assert fetch_generator("https://gone.com/")["generator"] == "unknown"
+
+    def test_effective_generator_reclassifies_stored_other(self):
+        from services.showcase_links import effective_generator
+        assert effective_generator({"generator": "other", "generator_name": "One Starter (buildawesome.one)"}) == "eleventy"
+        assert effective_generator({"generator": "other", "generator_name": "WordPress 6.4"}) == "other"
+        assert effective_generator({"generator": "none", "generator_name": None}) == "none"
+        assert effective_generator({}) is None
+
+    def test_strip_query(self):
+        assert strip_query("https://a.com/x/?ref=b#top") == "https://a.com/x/"
+        assert strip_query("https://a.com/") == "https://a.com/"
+
+
+class TestRunCheckGenerators:
+    @responses.activate
+    def test_offsite_only(self, paths):
+        write_showcase(paths, [{"title": "Good", "link": "https://good.com"},
+                               {"title": "Moved", "link": "https://moved.com"}])
+        responses.add(responses.HEAD, "https://good.com/", status=200)
+        responses.add(responses.HEAD, "https://moved.com/", status=301, headers={"Location": "https://new.com/"})
+        responses.add(responses.HEAD, "https://new.com/", status=200)
+        responses.add(responses.GET, "https://new.com/",
+                      body='<meta name="generator" content="Eleventy v3.0.0">')
+        phases = []
+        data = run(paths, progress=lambda phase, done, total: phases.append(phase))
+        moved = data["sites"]["https://moved.com"]
+        assert moved["generator"] == "eleventy"
+        assert moved["generator_name"] == "Eleventy v3.0.0"
+        assert data["sites"]["https://good.com"]["generator"] is None
+        assert "generator" in phases
+        gets = [c for c in responses.calls if c.request.method == "GET"]
+        assert [c.request.url for c in gets] == ["https://new.com/"]

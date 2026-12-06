@@ -15,9 +15,10 @@ import json
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 
 import requests
+from bs4 import BeautifulSoup
 from urllib3.exceptions import NameResolutionError
 
 from services.showcase_review import SHOWCASE_PATH, _normalize_url, load_sites
@@ -159,6 +160,78 @@ def check_link(url, timeout=DEFAULT_TIMEOUT):
     return {**_classify_response(url, resp), "method": "GET"}
 
 
+GENERATOR_READ_LIMIT = 512 * 1024  # the <head> is near the top; don't read huge pages
+# Eleventy's generator tag; v4 reads "Eleventy (Build Awesome) v4.0.0", and
+# Build Awesome (in any spelling) is Eleventy.
+ELEVENTY_MARKS = ("eleventy", "11ty", "build awesome", "buildawesome", "build-awesome")
+
+
+def is_eleventy_generator(name):
+    """True if a generator tag's content names Eleventy / 11ty / Build Awesome."""
+    low = (name or "").lower()
+    return any(mark in low for mark in ELEVENTY_MARKS)
+
+
+def effective_generator(entry):
+    """A results entry's generator, reclassified with the current rules.
+
+    Results store the classification made at check time; re-reading the
+    stored tag lets rule changes apply without a new run.
+    """
+    generator = entry.get("generator")
+    if generator == "other" and is_eleventy_generator(entry.get("generator_name")):
+        return "eleventy"
+    return generator
+
+
+def parse_generator(html_text):
+    """Classify a page by its <meta name="generator"> tag(s).
+
+    Returns (generator, name): generator is "eleventy" if any generator tag
+    mentions Eleventy/11ty/Build Awesome (any spelling), "other" if there are tags but none do, "none" if
+    there are none. name is the matching (or first) tag's content.
+    """
+    soup = BeautifulSoup(html_text, "html.parser")
+    names = [
+        (m.get("content") or "").strip()
+        for m in soup.find_all("meta")
+        if (m.get("name") or "").strip().lower() == "generator"
+    ]
+    names = [n for n in names if n]
+    for n in names:
+        if is_eleventy_generator(n):
+            return "eleventy", n
+    if names:
+        return "other", names[0]
+    return "none", None
+
+
+def fetch_generator(url, timeout=DEFAULT_TIMEOUT):
+    """GET a page and classify its generator tag.
+
+    Returns {"generator": "eleventy"|"other"|"none"|"unknown", "generator_name"}.
+    "unknown" means the page couldn't be fetched.
+    """
+    try:
+        resp = requests.get(url, headers=HEADERS, timeout=timeout, stream=True)
+        try:
+            raw = resp.raw.read(GENERATOR_READ_LIMIT, decode_content=True)
+        finally:
+            resp.close()
+        if resp.status_code >= 400:
+            return {"generator": "unknown", "generator_name": None}
+        text = raw.decode(resp.encoding or "utf-8", errors="replace")
+    except requests.exceptions.RequestException:
+        return {"generator": "unknown", "generator_name": None}
+    generator, name = parse_generator(text)
+    return {"generator": generator, "generator_name": name}
+
+
+def strip_query(url):
+    """URL without its query string and fragment."""
+    return urlunparse(urlparse(url)._replace(query="", fragment=""))
+
+
 def check_many(urls, concurrency=DEFAULT_CONCURRENCY, timeout=DEFAULT_TIMEOUT, on_result=None):
     """Check URLs in parallel. Returns {url: result}.
 
@@ -230,6 +303,8 @@ def merge_result(previous, site, result, now, recovered_on_recheck=False):
         "first_failed": first_failed,
         "last_checked": now,
         "recovered_on_recheck": recovered_on_recheck,
+        "generator": result.get("generator"),
+        "generator_name": result.get("generator_name"),
         "history": history[:HISTORY_LENGTH],
     }
 
@@ -313,6 +388,21 @@ def run_check(showcase_path=None, results_path=None, concurrency=DEFAULT_CONCURR
             if results[url]["category"] is None:
                 recovered.add(url)
 
+    # Offsite redirects: read the landing page's generator tag, so the report
+    # can tell a moved Eleventy site from one that is no longer Eleventy.
+    offsite = [url for url, r in results.items() if r["category"] == REVIEW_CATEGORY and r["final_url"]]
+    if offsite:
+        if not quiet:
+            print(f"Checking generator tags on {len(offsite)} offsite redirects...")
+        if progress:
+            progress("generator", 0, len(offsite))
+        with ThreadPoolExecutor(max_workers=concurrency) as pool:
+            futures = {pool.submit(fetch_generator, results[u]["final_url"], timeout): u for u in offsite}
+            for i, future in enumerate(as_completed(futures), 1):
+                results[futures[future]].update(future.result())
+                if progress:
+                    progress("generator", i, len(offsite))
+
     now = datetime.now().isoformat(timespec="seconds")
     data = load_results(results_path)
     previous_sites = data.get("sites", {})
@@ -342,6 +432,9 @@ def run_single_site(url, timeout=DEFAULT_TIMEOUT):
         print(f"  Final URL: {result['final_url']}")
     if result["category"]:
         print(f"  Result: {result['category']} ({result['detail']})")
+        if result["category"] == REVIEW_CATEGORY and result["final_url"]:
+            gen = fetch_generator(result["final_url"], timeout)
+            print(f"  Generator: {gen['generator']}" + (f" ({gen['generator_name']})" if gen["generator_name"] else ""))
     else:
         print("  Result: OK")
     return result

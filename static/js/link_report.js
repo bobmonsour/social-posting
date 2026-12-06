@@ -43,16 +43,38 @@
         statusEl.style.display = '';
     }
 
+    // Errors for one site go on that site's row, where the click happened;
+    // the page-level status line is usually scrolled out of view.
+    function showRowError(entry, msg) {
+        var main = entry.querySelector('.linkreport-entry-main');
+        var el = main.querySelector('.linkreport-row-error');
+        if (!el) {
+            el = document.createElement('p');
+            el.className = 'linkreport-meta linkreport-row-error';
+            main.appendChild(el);
+        }
+        el.textContent = msg;
+    }
+
+    function clearRowError(entry) {
+        var el = entry.querySelector('.linkreport-row-error');
+        if (el) el.remove();
+    }
+
     function closeModal() { modal.style.display = 'none'; }
     modalCancel.addEventListener('click', closeModal);
     document.addEventListener('keydown', function(e) {
         if (e.key === 'Escape' && modal.style.display !== 'none') closeModal();
     });
 
-    function showDeleteConfirm(message, detailsHtml, onConfirm, okLabel) {
+    function showDeleteConfirm(message, detailsHtml, onConfirm, okLabel, notDestructive) {
         modalMessage.textContent = message;
         modalDetails.innerHTML = detailsHtml || '';
         modalOk.textContent = okLabel || 'DELETE';
+        // Update Link reuses this modal; only deletes get the red button.
+        modalOk.classList.toggle('btn-delete-entry', !notDestructive);
+        document.getElementById('delete-confirm-title').textContent =
+            notDestructive ? 'Confirm Update' : 'Confirm Delete';
         modalOk.onclick = function() {
             closeModal();
             onConfirm();
@@ -163,6 +185,13 @@
         el.textContent = Math.max(0, n - 1).toLocaleString();
     }
 
+    function increment(id) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        var n = parseInt(el.textContent.replace(/,/g, ''), 10) || 0;
+        el.textContent = (n + 1).toLocaleString();
+    }
+
     function removeRow(entry) {
         var section = entry.closest('.linkreport-section');
         entry.remove();
@@ -227,7 +256,7 @@
             .catch(function(err) {
                 btn.disabled = false;
                 btn.textContent = 'Remove';
-                showStatus('Could not remove "' + entry.dataset.title + '": ' + err.message, true);
+                showRowError(entry, 'Could not remove: ' + err.message);
             });
     }
 
@@ -238,21 +267,93 @@
         var message = 'ARE YOU SURE YOU WANT TO DELETE THE SITE NAMED "' +
             (entry.dataset.title || entry.dataset.link) + '"?';
 
+        clearRowError(entry);
         btn.disabled = true;
         postJson('/editor/delete-preview', deleteBody(entry))
             .then(function(plan) {
                 if (!plan || !plan.success) {
-                    showStatus('Could not remove "' + entry.dataset.title + '": ' +
-                        ((plan && plan.error) || 'unknown error'), true);
+                    showRowError(entry, 'Could not remove: ' + ((plan && plan.error) || 'unknown error'));
                     return;
                 }
                 showDeleteConfirm(message, renderDeletePlan(plan), function() { removeOne(entry, btn); });
             })
             .catch(function(err) {
-                showStatus('Could not check what would be deleted: ' + err.message, true);
+                showRowError(entry, 'Could not check what would be deleted: ' + err.message);
             })
             .finally(function() {
                 if (btn.textContent === 'Remove') btn.disabled = false;
+            });
+    });
+
+    // ----- Update Link (offsite redirects with an Eleventy generator tag) -----
+
+    function updateLink(entry, btn) {
+        btn.disabled = true;
+        btn.textContent = 'Updating...';
+        postJson('/link-report/update-link', { link: entry.dataset.link, backup_created: backupCreated })
+            .then(function(data) {
+                if (!data.success) throw new Error(data.error || 'Update failed');
+                backupCreated = data.backup_created;
+                var files = data.bundledb ? 'showcase-data.json and bundledb.json' : 'showcase-data.json';
+                var msg = 'Updated "' + entry.dataset.title + '" to ' + data.new_link + ' in ' + files + '.';
+                var out = data.showcase_output;
+                if (out && out.status === 'deleted') {
+                    msg += ' Removed _site/showcase/' + out.slug + '/.';
+                } else if (out && out.status === 'error') {
+                    msg += ' Could not remove _site/showcase/' + out.slug + '/: ' + out.error;
+                }
+                // The site is now ok: it leaves the report and counts as checked-ok.
+                removeRow(entry);
+                increment('count-checked');
+                increment('count-ok');
+                showStatus(msg, !!(out && out.status === 'error'));
+            })
+            .catch(function(err) {
+                btn.disabled = false;
+                btn.textContent = 'Update Link';
+                showRowError(entry, 'Could not update: ' + err.message);
+            });
+    }
+
+    document.addEventListener('click', function(e) {
+        var btn = e.target.closest('.linkreport-update');
+        if (!btn || busy) return;
+        var entry = btn.closest('.linkreport-entry');
+        clearRowError(entry);
+        btn.disabled = true;
+        postJson('/link-report/update-link-preview', { link: entry.dataset.link })
+            .then(function(plan) {
+                if (!plan || !plan.success) {
+                    var why = (plan && plan.error) || 'unknown error';
+                    if (/already in the Bundle/.test(why)) {
+                        why += '. Remove this old entry instead.';
+                    }
+                    showRowError(entry, 'Can\'t update the link: ' + why);
+                    return;
+                }
+                var changes = [planRow('showcase-data.json', 'link → ' + plan.new_link, 'was ' + plan.link)];
+                var kept = [];
+                if (plan.bundledb) {
+                    changes.push(planRow('bundledb.json', 'Link → ' + plan.new_link, 'was ' + plan.link));
+                } else {
+                    kept.push(planRow('bundledb.json', 'not in bundledb (showcase only)', ''));
+                }
+                if (plan.old_output && plan.old_output.exists) {
+                    changes.push(planRow('build output', 'delete _site/showcase/' + plan.old_output.slug + '/',
+                        'rebuilt under the new name on the next build'));
+                }
+                kept.push(planRow('images', 'favicon, screenshot and og-image kept', 'refetch them in the editor if needed'));
+                var html = '<div class="delete-plan-section"><h4>Will change</h4>' + changes.join('') + '</div>' +
+                    '<div class="delete-plan-section delete-plan-unaffected"><h4>Not affected</h4>' + kept.join('') + '</div>';
+                var message = 'Update "' + (plan.title || plan.link) + '" to its new URL? Its landing page reports ' +
+                    plan.generator_name + '.';
+                showDeleteConfirm(message, html, function() { updateLink(entry, btn); }, 'UPDATE LINK', true);
+            })
+            .catch(function(err) {
+                showRowError(entry, 'Could not check the update: ' + err.message);
+            })
+            .finally(function() {
+                if (btn.textContent === 'Update Link') btn.disabled = false;
             });
     });
 
@@ -289,7 +390,7 @@
 
     function setBusy(on) {
         busy = on;
-        var controls = document.querySelectorAll('.linkreport-select, #failing-select-all, .linkreport-remove');
+        var controls = document.querySelectorAll('.linkreport-select, #failing-select-all, .linkreport-remove, .linkreport-update');
         for (var i = 0; i < controls.length; i++) controls[i].disabled = on;
         updateSelection();
     }

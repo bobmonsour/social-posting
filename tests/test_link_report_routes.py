@@ -153,12 +153,13 @@ class TestLinkReportPage:
         assert 'href="https://dead.com" target="_blank" rel="noopener"' in html
         assert 'href="https://elsewhere.com/" target="_blank" rel="noopener"' in html
 
-    def test_remove_buttons_not_on_blocked(self, client, link_paths):
+    def test_remove_buttons_on_every_section(self, client, link_paths):
         _write(link_paths)
         html = client.get("/link-report").get_data(as_text=True)
-        assert html.count("linkreport-remove") == 3
-        blocked = html.split('data-link="https://blocked.com"')[1].split("</div>\n        </div>")[0]
-        assert "linkreport-remove" not in blocked
+        assert html.count("linkreport-remove") == 4
+        blocked = html.split('data-link="https://blocked.com"')[1].split('data-link=')[0]
+        assert "linkreport-remove" in blocked
+        assert "linkreport-select" not in blocked  # bulk select stays Failing-only
 
     def test_checkboxes_only_in_failing(self, client, link_paths):
         sites = dict(SITES)
@@ -261,3 +262,94 @@ class TestReset:
         _write(link_paths)
         html = client.get("/db-mgmt").get_data(as_text=True)
         assert 'style="display: none;">Reset Link History' not in html
+
+
+class TestUpdateLink:
+    def _setup(self, link_paths, generator="eleventy", bundledb=True, extra_showcase=()):
+        sites = {"https://old.com": _entry("Old Site", "https://old.com", "review", "redirect_offsite",
+                                           final_url="https://new.com/blog/?ref=old",
+                                           generator=generator,
+                                           generator_name={"eleventy": "Eleventy v3.1.2",
+                                                           "other": "WordPress 6.4"}.get(generator))}
+        link_paths["results"].write_text(json.dumps(
+            {"last_run": "x", "runs": 1, "summary": {}, "sites": sites}))
+        link_paths["showcase"].write_text(json.dumps(
+            [{"title": "Old Site", "link": "https://old.com", "favicon": "/img/favicons/old.png"},
+             *extra_showcase]))
+        link_paths["bundledb"].write_text(json.dumps(
+            [{"Type": "site", "Title": "Old Site", "Link": "https://old.com"},
+             {"Type": "blog post", "Title": "Post", "Link": "https://old.com"}] if bundledb else []))
+
+    def test_preview(self, client, link_paths):
+        self._setup(link_paths)
+        data = client.post("/link-report/update-link-preview", json={"link": "https://old.com"}).get_json()
+        assert data["success"] is True
+        assert data["new_link"] == "https://new.com/blog/"
+        assert data["bundledb"] is True
+        assert data["generator_name"] == "Eleventy v3.1.2"
+
+    def test_update(self, client, link_paths, monkeypatch):
+        deleted = []
+        monkeypatch.setattr(app_module, "delete_showcase_output",
+                            lambda link: deleted.append(link) or {"status": "deleted", "slug": "old-com"})
+        self._setup(link_paths)
+        res = client.post("/link-report/update-link", json={"link": "https://old.com", "backup_created": True})
+        assert res.get_json()["success"] is True
+        showcase = json.loads(link_paths["showcase"].read_text())
+        assert showcase[0]["link"] == "https://new.com/blog/"
+        assert showcase[0]["favicon"] == "/img/favicons/old.png"  # images kept
+        bundledb = json.loads(link_paths["bundledb"].read_text())
+        assert bundledb[0]["Link"] == "https://new.com/blog/"
+        assert bundledb[1]["Link"] == "https://old.com"  # only the site entry
+        assert deleted == ["https://old.com"]
+        results = json.loads(link_paths["results"].read_text())
+        assert "https://old.com" not in results["sites"]
+        moved = results["sites"]["https://new.com/blog"]
+        assert moved["status"] == "ok" and moved["link_updated_from"] == "https://old.com"
+        assert results["summary"]["ok"] == 1 and results["summary"]["review"] == 0
+
+    def test_showcase_only(self, client, link_paths, monkeypatch):
+        monkeypatch.setattr(app_module, "delete_showcase_output", lambda link: {"status": "not_found"})
+        self._setup(link_paths, bundledb=False)
+        res = client.post("/link-report/update-link", json={"link": "https://old.com", "backup_created": True})
+        assert res.get_json()["bundledb"] is False
+        assert json.loads(link_paths["showcase"].read_text())[0]["link"] == "https://new.com/blog/"
+
+    @pytest.mark.parametrize("generator", ["none", "other", "unknown", None])
+    def test_refused_without_eleventy(self, client, link_paths, generator):
+        self._setup(link_paths, generator=generator)
+        before = link_paths["showcase"].read_text()
+        res = client.post("/link-report/update-link", json={"link": "https://old.com", "backup_created": True})
+        assert res.status_code == 400
+        assert link_paths["showcase"].read_text() == before
+
+    def test_stored_other_with_buildawesome_is_updatable(self, client, link_paths):
+        self._setup(link_paths, generator="other")
+        data = json.loads(link_paths["results"].read_text())
+        data["sites"]["https://old.com"]["generator_name"] = "One Starter (https://starter.buildawesome.one/)"
+        link_paths["results"].write_text(json.dumps(data))
+        res = client.post("/link-report/update-link-preview", json={"link": "https://old.com"})
+        assert res.get_json()["success"] is True
+        assert "linkreport-update" in client.get("/link-report").get_data(as_text=True)
+
+    def test_refused_when_new_url_exists(self, client, link_paths):
+        self._setup(link_paths, extra_showcase=[{"title": "Already Here", "link": "http://www.new.com/blog"}])
+        before = link_paths["showcase"].read_text()
+        res = client.post("/link-report/update-link", json={"link": "https://old.com", "backup_created": True})
+        assert res.status_code == 409
+        assert "Already Here" in res.get_json()["error"]
+        assert link_paths["showcase"].read_text() == before
+
+    def test_button_only_on_eleventy_rows(self, client, link_paths):
+        sites = dict(SITES)
+        sites["https://moved.com"] = {**sites["https://moved.com"], "generator": "eleventy",
+                                      "generator_name": "Eleventy v3.1.2"}
+        sites["https://moved2.com"] = _entry("Moved Two", "https://moved2.com", "review", "redirect_offsite",
+                                             final_url="https://x.com/", generator="other",
+                                             generator_name="WordPress 6.4")
+        _write(link_paths, sites=sites)
+        html = client.get("/link-report").get_data(as_text=True)
+        assert html.count("linkreport-update") == 1
+        assert "Eleventy v3.1.2" in html and "WordPress 6.4" in html
+        # Eleventy rows sort first in the Offsite section
+        assert html.index('data-link="https://moved.com"') < html.index('data-link="https://moved2.com"')

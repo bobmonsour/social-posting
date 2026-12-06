@@ -76,7 +76,7 @@ social-posting/
 ├── posts/
 │   ├── history.json        # All posts, drafts, and failed posts (newest first)
 │   └── draft_images/       # Persisted images keyed by draft/failed UUID
-├── tests/                  # pytest suite (447 tests, uses responses + pytest-flask)
+├── tests/                  # pytest suite (473 tests, uses responses + pytest-flask)
 │   ├── conftest.py         # Shared fixtures (app, client, sample data, temp paths)
 │   └── test_*.py           # Service, route, and data integrity tests
 ├── pytest.ini              # pytest config (testpaths, warnings)
@@ -115,12 +115,12 @@ The `/db-mgmt` page shows database statistics (per-type counts, authors, categor
 
 `python -m services.showcase_links` checks every `showcase-data.json` link (20 in parallel, 15s timeout, HEAD then GET fallback, browser User-Agent), rechecks failures once at the end of the run, and writes `showcase-link-results.json` + `showcase-link-report.html` to the project root. Failures are categorized as `dns`, `connection`, `tls`, `http_4xx`, `http_5xx` (dead categories), `redirect_offsite` (review), or `blocked` (403/429/bot challenge; can't verify). A site is only reported **dead** after failing two runs in a row; a first failure is **failing**. The script itself is report only: it never edits `showcase-data.json`.
 
-In the app, **Check Showcase Links** on `/db-mgmt` (under the showcase-data.json stats) runs the same check in a background thread and shows "n of m sites tested" progress; **View Link Report** (shown once results exist, grayed out during a run) opens `/link-report`, an in-app page built from `showcase-link-results.json` with a **Remove** button on Dead, Failing and Offsite rows, plus checkboxes and **Remove Selected (N)** in the Failing section only. Remove reuses the editor's `/editor/delete-preview` + `/editor/delete` (same itemized confirmation, same backup), then drops the site from the results file via `/link-report/forget`. **Reset Link History** (same visibility rules as View Link Report) moves the results file and HTML report to `~/.Trash` after a confirmation, so the next check runs as if it were the first. **Scan Unused Images** runs the read-only `entry_assets` scan (`GET /db-mgmt/asset-scan`) and lists image files no entry references. For full details see `docs/editor-reference.md`.
+In the app, **Check Showcase Links** on `/db-mgmt` (under the showcase-data.json stats) runs the same check in a background thread and shows "n of m sites tested" progress; **View Link Report** (shown once results exist, grayed out during a run) opens `/link-report`, an in-app page built from `showcase-link-results.json` with a **Remove** button on Dead, Failing, Offsite and Blocked rows, an **Update Link** button on offsite redirects whose landing page has an Eleventy generator tag (the checker reads generator tags for offsite redirects), plus checkboxes and **Remove Selected (N)** in the Failing section only. Remove reuses the editor's `/editor/delete-preview` + `/editor/delete` (same itemized confirmation, same backup), then drops the site from the results file via `/link-report/forget`. **Reset Link History** (same visibility rules as View Link Report) moves the results file and HTML report to `~/.Trash` after a confirmation, so the next check runs as if it were the first. **Scan Unused Images** runs the read-only `entry_assets` scan (`GET /db-mgmt/asset-scan`) and lists image files no entry references. For full details see `docs/editor-reference.md`.
 
 ## Testing
 
 - **Visual testing via browser**: When making UI or layout changes, use the Claude in Chrome MCP tools to verify the result in the running app at `http://127.0.0.1:5555`.
-- **pytest suite**: 447 tests in `tests/` covering services, routes, and data integrity. Run with `source .venv/bin/activate && pytest` (or `pytest -v` for verbose). Uses `responses` to mock HTTP calls and `pytest-flask` for the test client.
+- **pytest suite**: 473 tests in `tests/` covering services, routes, and data integrity. Run with `source .venv/bin/activate && pytest` (or `pytest -v` for verbose). Uses `responses` to mock HTTP calls and `pytest-flask` for the test client.
 - **Path overrides for testing**: `app.py` uses `_get_path(key)` to read file paths from `app.config` with fallback to module-level constants. Tests set `app.config["BUNDLEDB_PATH"]`, `app.config["SHOWCASE_PATH"]`, etc. to temp directories. For `bwe_list.BWE_FILE`, tests use `monkeypatch.setattr`.
 - **Adding tests**: When adding new services or routes, add corresponding test files. Mock external HTTP with `@responses.activate`. Use the `client` fixture for route tests and `app` fixture to access temp paths.
 

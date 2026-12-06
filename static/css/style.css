@@ -1772,8 +1772,50 @@ button.btn-nav:disabled,
     color: var(--pico-color);
 }
 
-.linkreport-entry .linkreport-remove {
+.linkreport-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
     flex-shrink: 0;
+}
+
+.linkreport-actions .btn-action {
+    margin: 0;
+    width: auto;
+}
+
+/* Same size as the red Remove button, in the app's primary (tan) color. */
+.linkreport-update {
+    font-weight: 700;
+    font-size: 0.8rem;
+    letter-spacing: 0.05em;
+    padding: 0.35rem 1rem;
+    white-space: nowrap;
+}
+
+.linkreport-row-error {
+    color: #c62828;
+    font-weight: 600;
+}
+
+.linkreport-gen {
+    display: inline-block;
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 0 0.4rem;
+    border-radius: 3px;
+    border: 1px solid var(--pico-muted-border-color);
+}
+
+.linkreport-gen-eleventy {
+    background: #2e7d32;
+    border-color: #2e7d32;
+    color: #fff;
+}
+
+.linkreport-gen-other {
+    background: var(--pico-muted-border-color);
+    color: var(--pico-color);
 }
 
 .linkreport-bulk {

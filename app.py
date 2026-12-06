@@ -2227,7 +2227,7 @@ _LINK_REPORT_SECTIONS = [
     ("blocked", "Blocked (can't verify)",
      "Answered 403/429 or a bot challenge. Probably alive."),
 ]
-_LINK_REPORT_REMOVABLE = {"dead", "failing", "review"}
+_LINK_REPORT_REMOVABLE = {"dead", "failing", "review", "blocked"}
 
 
 @app.route("/link-report")
@@ -2254,15 +2254,18 @@ def link_report():
         bundledb_links = set()
 
     sites = {
-        url: entry for url, entry in data.get("sites", {}).items()
+        url: {**entry, "generator": showcase_links.effective_generator(entry)}
+        for url, entry in data.get("sites", {}).items()
         if showcase_urls is None or url in showcase_urls
     }
+    generator_order = {"eleventy": 0, "none": 1, "unknown": 2, "other": 3}
     sections = []
     for status, heading, blurb in _LINK_REPORT_SECTIONS:
         entries = sorted(
             ({**e, "url": u, "in_bundledb": e.get("link") in bundledb_links}
              for u, e in sites.items() if e.get("status") == status),
-            key=lambda e: (e.get("category") or "", (e.get("title") or "").casefold()),
+            key=lambda e: (generator_order.get(e.get("generator"), 2) if status == "review" else 0,
+                           e.get("category") or "", (e.get("title") or "").casefold()),
         )
         sections.append({
             "status": status, "heading": heading, "blurb": blurb,
@@ -2272,6 +2275,136 @@ def link_report():
         "link_report.html", data=data, sections=sections,
         summary=showcase_links.summarize(sites),
     )
+
+
+def _loose_url(url):
+    """Normalize for duplicate checks: lowercase, no scheme, no www., no trailing slash."""
+    u = (url or "").strip().lower()
+    u = re.sub(r"^https?://", "", u)
+    u = re.sub(r"^www\.", "", u)
+    return u.rstrip("/")
+
+
+def _link_update_plan(link):
+    """What /link-report/update-link would change for *link*. Read-only.
+
+    Returns (plan, error, status_code). Only offsite redirects whose landing
+    page has an Eleventy generator tag can be updated; the new link is the
+    landing URL without query string or fragment.
+    """
+    results_path = _get_path("LINK_RESULTS_PATH")
+    if not os.path.exists(results_path):
+        return None, "No link check results", 404
+    data = showcase_links.load_results(results_path)
+    entry = data.get("sites", {}).get(showcase_links._normalize_url(link))
+    if not entry or entry.get("category") != showcase_links.REVIEW_CATEGORY or not entry.get("final_url"):
+        return None, "Not an offsite redirect in the latest link check", 400
+    if showcase_links.effective_generator(entry) != "eleventy":
+        return None, "Landing page has no Eleventy generator tag", 400
+    new_link = showcase_links.strip_query(entry["final_url"])
+
+    with open(_get_path("SHOWCASE_PATH")) as f:
+        showcase = json.load(f)
+    with open(_get_path("BUNDLEDB_PATH")) as f:
+        bundledb = json.load(f)
+    sc = next((e for e in showcase if e.get("link") == link), None)
+    if sc is None:
+        return None, f"Showcase entry not found for link: {link}", 404
+    db = next((e for e in bundledb if e.get("Link") == link and e.get("Type") == "site"), None)
+
+    new_key = _loose_url(new_link)
+    clash = next((e.get("title") for e in showcase
+                  if e is not sc and _loose_url(e.get("link")) == new_key), None)
+    if clash is None:
+        clash = next((e.get("Title") for e in bundledb
+                      if e is not db and _loose_url(e.get("Link")) == new_key), None)
+    if clash is not None:
+        return None, f'{new_link} is already in the Bundle as "{clash}"', 409
+
+    old_output = showcase_output_path(link)
+    return {
+        "link": link,
+        "new_link": new_link,
+        "title": sc.get("title"),
+        "generator_name": entry.get("generator_name"),
+        "showcase": True,
+        "bundledb": db is not None,
+        "old_output": {"slug": old_output.name, "exists": old_output.is_dir()} if old_output else None,
+    }, None, 200
+
+
+@app.route("/link-report/update-link-preview", methods=["POST"])
+def link_report_update_link_preview():
+    """Read-only: what updating an offsite redirect's link would change."""
+    link = (request.get_json() or {}).get("link")
+    if not link:
+        return jsonify({"success": False, "error": "Missing link"}), 400
+    plan, error, code = _link_update_plan(link)
+    if error:
+        return jsonify({"success": False, "error": error}), code
+    return jsonify({"success": True, **plan})
+
+
+@app.route("/link-report/update-link", methods=["POST"])
+def link_report_update_link():
+    """Point a moved Eleventy site's entry at its new URL.
+
+    Updates showcase-data.json (and the bundledb site entry, if any), removes
+    the stale _site/showcase/<old-slug>/ page, and moves the site's entry in
+    the link check results to the new URL as ok. Images are kept.
+    """
+    payload = request.get_json() or {}
+    link = payload.get("link")
+    if not link:
+        return jsonify({"success": False, "error": "Missing link"}), 400
+    plan, error, code = _link_update_plan(link)
+    if error:
+        return jsonify({"success": False, "error": error}), code
+    new_link = plan["new_link"]
+
+    if not payload.get("backup_created", False):
+        _create_backup_with_pruning(_get_path("BUNDLEDB_PATH"), _get_path("BUNDLEDB_BACKUP_DIR"), "bundledb")
+        _create_backup_with_pruning(_get_path("SHOWCASE_PATH"), _get_path("SHOWCASE_BACKUP_DIR"), "showcase-data")
+
+    with open(_get_path("SHOWCASE_PATH")) as f:
+        showcase = json.load(f)
+    for e in showcase:
+        if e.get("link") == link:
+            e["link"] = new_link
+    with open(_get_path("SHOWCASE_PATH"), "w") as f:
+        json.dump(showcase, f, indent=2)
+
+    if plan["bundledb"]:
+        with open(_get_path("BUNDLEDB_PATH")) as f:
+            bundledb = json.load(f)
+        for e in bundledb:
+            if e.get("Link") == link and e.get("Type") == "site":
+                e["Link"] = new_link
+        with open(_get_path("BUNDLEDB_PATH"), "w") as f:
+            json.dump(bundledb, f, indent=2)
+
+    output = delete_showcase_output(link)
+
+    # Results: the site now lives at its new URL and that URL works.
+    results_path = _get_path("LINK_RESULTS_PATH")
+    data = showcase_links.load_results(results_path)
+    entry = data["sites"].pop(showcase_links._normalize_url(link), None) or {}
+    entry.update(
+        link=new_link, status="ok", category=None, detail=None, final_url=None,
+        consecutive_failures=0, first_failed=None, link_updated_from=link,
+    )
+    data["sites"][showcase_links._normalize_url(new_link)] = entry
+    data["summary"] = showcase_links.summarize(data["sites"])
+    showcase_links.save_results(data, results_path)
+
+    return jsonify({
+        "success": True,
+        "backup_created": True,
+        "link": link,
+        "new_link": new_link,
+        "bundledb": plan["bundledb"],
+        "showcase_output": output,
+    })
 
 
 @app.route("/link-report/forget", methods=["POST"])
