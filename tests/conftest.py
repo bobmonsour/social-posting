@@ -32,13 +32,22 @@ def app(tmp_path):
     flask_app.config["DRAFT_IMAGES_DIR"] = str(draft_images_dir)
     flask_app.config["BUNDLEDB_BACKUP_DIR"] = str(backup_dir)
     flask_app.config["SHOWCASE_BACKUP_DIR"] = str(showcase_backup_dir)
+    # Image copies an entry delete may remove; never the real directories.
+    asset_root = tmp_path / "assets"
+    flask_app.config["ENTRY_ASSET_DIRS"] = {
+        "favicon": [str(asset_root / "src-favicons"), str(asset_root / "site-favicons")],
+        "screenshot": [str(asset_root / "src-screenshots"), str(asset_root / "content-screenshots"),
+                       str(asset_root / "site-screenshots")],
+        "og-image": [str(asset_root / "src-og"), str(asset_root / "content-og"),
+                     str(asset_root / "site-og")],
+    }
 
     yield flask_app
 
     # Clean up config overrides
     for key in ("BUNDLEDB_PATH", "SHOWCASE_PATH", "HISTORY_FILE",
                 "DRAFT_IMAGES_DIR", "BUNDLEDB_BACKUP_DIR", "SHOWCASE_BACKUP_DIR",
-                "BUNDLEDB_DIR", "STASH_PATH", "TESTING"):
+                "BUNDLEDB_DIR", "STASH_PATH", "ENTRY_ASSET_DIRS", "TESTING"):
         flask_app.config.pop(key, None)
 
 

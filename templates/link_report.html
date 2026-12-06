@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+
+{% block title %}Showcase Links{% endblock %}
+
+{% block content %}
+<div style="display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; margin-top: -1.25rem; margin-bottom: 1.25rem">
+    <div style="display: flex; gap: 0.5rem;">
+        <a href="/" class="btn-nav">Bundle Editor</a>
+        <a href="/social" class="btn-nav">Social Posting</a>
+        <a href="/db-mgmt" class="btn-nav">Database Stats</a>
+    </div>
+    <h2 style="margin: 0; text-align: center; font-family: var(--font-body)">Showcase Links</h2>
+    <div></div>
+</div>
+
+<!-- Delete confirmation modal (same markup as the editor's) -->
+<div id="delete-confirm-modal" class="deploy-modal-overlay" style="display:none;">
+    <div class="deploy-modal">
+        <h3>Confirm Delete</h3>
+        <p id="delete-confirm-message"></p>
+        <div id="delete-confirm-details"></div>
+        <div class="delete-confirm-buttons">
+            <button type="button" id="delete-confirm-ok" class="btn-action btn-delete-entry">DELETE</button>
+            <button type="button" id="delete-confirm-cancel" class="btn-action btn-secondary">Cancel</button>
+        </div>
+    </div>
+</div>
+
+<div class="dbmgmt-container">
+
+{% if not data %}
+    <p class="dbmgmt-no-entries">No link check results yet. Run a check from <a href="/db-mgmt">Database Stats</a>.</p>
+{% else %}
+
+    <fieldset class="dbmgmt-section">
+        <legend>Summary</legend>
+        <div class="dbmgmt-stats-grid">
+            <div>
+                <h4>Last run</h4>
+                <table class="dbmgmt-stats-table">
+                    <tr><td>Checked at</td><td>{{ data.last_run | friendly_time }}</td></tr>
+                    <tr><td>Runs so far</td><td>{{ "{:,}".format(data.runs or 0) }}</td></tr>
+                    <tr><td>Sites checked</td><td id="count-checked">{{ "{:,}".format(summary.checked) }}</td></tr>
+                    <tr><td>Recovered on recheck</td><td>{{ "{:,}".format(summary.recovered_on_recheck) }}</td></tr>
+                </table>
+            </div>
+            <div>
+                <h4>Results</h4>
+                <table class="dbmgmt-stats-table">
+                    <tr><td>OK</td><td>{{ "{:,}".format(summary.ok) }}</td></tr>
+                    <tr><td>Dead</td><td id="count-dead">{{ "{:,}".format(summary.dead) }}</td></tr>
+                    <tr><td>Failing</td><td id="count-failing">{{ "{:,}".format(summary.failing) }}</td></tr>
+                    <tr><td>Offsite redirects</td><td id="count-review">{{ "{:,}".format(summary.review) }}</td></tr>
+                    <tr><td>Blocked</td><td id="count-blocked">{{ "{:,}".format(summary.blocked) }}</td></tr>
+                </table>
+            </div>
+        </div>
+    </fieldset>
+
+    <p id="link-report-status" class="linkreport-status" style="display: none;"></p>
+
+    {% for section in sections %}
+    <fieldset class="dbmgmt-section linkreport-section" data-status="{{ section.status }}">
+        <legend>{{ section.heading }} (<span class="linkreport-section-count">{{ section.entries | length }}</span>)</legend>
+        <p class="linkreport-blurb">{{ section.blurb }}</p>
+        {% if section.status == 'failing' and section.entries %}
+        <div class="linkreport-bulk">
+            <label class="linkreport-select-all">
+                <input type="checkbox" id="failing-select-all"> Select all
+            </label>
+            <button type="button" id="btn-remove-selected" class="btn-action btn-delete-entry" disabled>Remove Selected (0)</button>
+        </div>
+        {% endif %}
+        {% for e in section.entries %}
+        <div class="linkreport-entry"
+             data-link="{{ e.link }}"
+             data-title="{{ e.title }}"
+             data-status="{{ section.status }}"
+             data-showcase-only="{{ 'false' if e.in_bundledb else 'true' }}">
+            {% if section.status == 'failing' %}
+            <input type="checkbox" class="linkreport-select" aria-label="Select {{ e.title or e.link }}">
+            {% endif %}
+            <div class="linkreport-entry-main">
+                <a href="{{ e.link }}" target="_blank" rel="noopener" class="linkreport-title">{{ e.title or e.link }}</a>
+                <a href="{{ e.link }}" target="_blank" rel="noopener" class="linkreport-url">{{ e.link }}</a>
+                <p class="linkreport-meta">
+                    {% if e.category %}<span class="linkreport-cat">{{ e.category }}</span>{% endif %}
+                    {% if e.detail and e.category != 'redirect_offsite' %}{{ e.detail }}{% endif %}
+                    {% if e.consecutive_failures %}
+                    &middot; failing {{ e.consecutive_failures }} run{{ 's' if e.consecutive_failures != 1 }} since {{ (e.first_failed or '')[:10] }}
+                    {% endif %}
+                    {% if not e.in_bundledb %}&middot; showcase only{% endif %}
+                </p>
+                {% if e.category == 'redirect_offsite' and e.final_url %}
+                <p class="linkreport-meta">Now goes to <a href="{{ e.final_url }}" target="_blank" rel="noopener">{{ e.final_url }}</a></p>
+                {% endif %}
+            </div>
+            {% if section.removable %}
+            <button type="button" class="btn-action btn-delete-entry linkreport-remove">Remove</button>
+            {% endif %}
+        </div>
+        {% else %}
+        <p class="dbmgmt-no-entries linkreport-none">None.</p>
+        {% endfor %}
+    </fieldset>
+    {% endfor %}
+
+{% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/link_report.js') }}?v={{ linkreport_js_version }}"></script>
+{% endblock %}

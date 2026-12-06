@@ -48,30 +48,35 @@ social-posting/
 │   ├── blog_post.py        # Create bundle issue markdown from template with optional highlights
 │   ├── content_review.py   # AI content review for site entries (Claude Haiku via anthropic SDK)
 │   ├── showcase_review.py  # Bulk content review scanner for all showcase-data.json sites (CLI tool)
+│   ├── showcase_links.py   # Link checker for all showcase-data.json sites (CLI tool, report only)
 │   ├── verify_site.py      # Post-build verification: checks _site HTML for entry presence and valid assets
 │   ├── og_image.py         # derive_og_image_path: /screenshots/X-large.jpg -> /og-images/X-og.jpg (used at site-save time and by the showcase backfill)
-│   └── showcase_output.py  # showcase_slug_for_site + delete_showcase_output: prune _site/showcase/<slug>/ when a site entry is deleted
+│   ├── showcase_output.py  # showcase_slug_for_site + delete_showcase_output: prune _site/showcase/<slug>/ when a site entry is deleted
+│   └── entry_assets.py     # An entry's favicon/screenshot/og-image copies: delete unshared ones on entry delete; --scan lists unreferenced images (CLI)
 ├── data/
 │   ├── insights-exclusions.json  # Exclusions for insights missing-data checks
 │   ├── showcase-cleared-sites.json  # Allowlist of sites that passed content review
 │   └── sveltiacms-sites.json    # Runtime: queued sites from SveltiaCMS showcase check
 ├── showcase-review-results.json  # Full review results keyed by URL (flagged/error/clean)
 ├── showcase-review-report.html   # Generated HTML report of flagged and error sites
+├── showcase-link-results.json    # Link check results keyed by URL, with per-site failure streak/history
+├── showcase-link-report.html     # Generated HTML report of dead/failing/offsite-redirect/blocked sites
 ├── scripts/
 │   ├── capture-screenshot.js     # Puppeteer full-page screenshot + 1200x630 OG image
 │   ├── backfill-og-images.js     # One-shot: regenerate OG images from existing screenshots (Sharp)
 │   ├── backfill-showcase-og-paths.py  # One-shot: add ogImagePath field to showcase-data.json entries
 │   └── lib/
 │       └── og-from-screenshot.js  # Sharp-based OG image generator shared by capture + backfill
-├── templates/              # Jinja2 (base.html, compose.html, result.html, editor.html, db_mgmt.html, 11ty-bundle-xx.md)
+├── templates/              # Jinja2 (base.html, compose.html, result.html, editor.html, db_mgmt.html, link_report.html, 11ty-bundle-xx.md)
 ├── static/
 │   ├── css/style.css       # Pico CSS overrides, warm color scheme, light/dark
 │   ├── js/compose.js       # Form interactivity, modes, draft/image handling, validation
-│   └── js/db_mgmt.js       # Git commit history + SveltiaCMS showcase check modal
+│   ├── js/db_mgmt.js       # Git commit history, SveltiaCMS showcase check modal, link check button + progress polling
+│   └── js/link_report.js   # Link report page: Remove (via the editor's delete-preview/delete endpoints)
 ├── posts/
 │   ├── history.json        # All posts, drafts, and failed posts (newest first)
 │   └── draft_images/       # Persisted images keyed by draft/failed UUID
-├── tests/                  # pytest suite (335 tests, uses responses + pytest-flask)
+├── tests/                  # pytest suite (447 tests, uses responses + pytest-flask)
 │   ├── conftest.py         # Shared fixtures (app, client, sample data, temp paths)
 │   └── test_*.py           # Service, route, and data integrity tests
 ├── pytest.ini              # pytest config (testpaths, warnings)
@@ -94,7 +99,7 @@ The compose page (`/`) supports cross-posting to Mastodon, Bluesky, Discord Show
 
 ## Bundledb Editor
 
-The `/editor` page provides search and edit for entries across `bundledb.json` and `showcase-data.json`, with four modes: Create Entry, Edit Entry, Edit Latest Issue, and Generate Bundle Issue. Entries are tagged with `_origin` (bundledb/both/showcase). Features include: fuzzy search (Fuse.js), per-type field ordering, auto-slugify, author autocomplete with field propagation, per-type fetch buttons (description, favicon, screenshot, leaderboard, RSS, author info), AI content review for sites, duplicate link detection, Check URL modal, View JSON preview, skip checkbox, delete with an itemized pre-delete confirmation (`/editor/delete-preview` reports what will be removed from `bundledb.json`, `showcase-data.json`, and `_site/showcase/<slug>/` before you confirm), and test data guards. Site saves sync to `showcase-data.json` and add to BWE to-post list. For full details see `docs/editor-reference.md`.
+The `/editor` page provides search and edit for entries across `bundledb.json` and `showcase-data.json`, with four modes: Create Entry, Edit Entry, Edit Latest Issue, and Generate Bundle Issue. Entries are tagged with `_origin` (bundledb/both/showcase). Features include: fuzzy search (Fuse.js), per-type field ordering, auto-slugify, author autocomplete with field propagation, per-type fetch buttons (description, favicon, screenshot, leaderboard, RSS, author info), AI content review for sites, duplicate link detection, Check URL modal, View JSON preview, skip checkbox, delete with an itemized pre-delete confirmation (`/editor/delete-preview` reports what will be removed from `bundledb.json`, `showcase-data.json`, `_site/showcase/<slug>/`, and the entry's favicon/screenshot/og-image files before you confirm; images still used by another entry are kept), and test data guards. Site saves sync to `showcase-data.json` and add to BWE to-post list. For full details see `docs/editor-reference.md`.
 
 ## Build & Deploy Workflows
 
@@ -106,10 +111,16 @@ The `/db-mgmt` page shows database statistics (per-type counts, authors, categor
 
 **SveltiaCMS Showcase Check**: The "Check SveltiaCMS" button fetches the SveltiaCMS showcase page (`sveltiacms.app`), extracts Eleventy sites from the site data inlined in the Astro `ShowcaseList` client script (`JSON.parse(\`[...]\`)`; the page HTML only renders the first batch), and filters out sites already in `showcase-data.json`, `bundledb.json`, or `sveltiacms-sites.json` (URL comparison normalizes protocol, `www.`, and trailing slashes). If either data file can't be read, the check returns an error rather than risk proposing duplicates. New sites appear in a modal with checkboxes — checked sites are queued for addition, unchecked sites are saved with `skip: true` so they don't reappear. The "Add Next Site (N)" button links to `/?sveltiacms=1`, which pre-fills the editor in Create + Site mode with the first non-skipped queued site's title and URL. Saving the entry in the editor automatically removes it from the queue.
 
+## Showcase Link Checker
+
+`python -m services.showcase_links` checks every `showcase-data.json` link (20 in parallel, 15s timeout, HEAD then GET fallback, browser User-Agent), rechecks failures once at the end of the run, and writes `showcase-link-results.json` + `showcase-link-report.html` to the project root. Failures are categorized as `dns`, `connection`, `tls`, `http_4xx`, `http_5xx` (dead categories), `redirect_offsite` (review), or `blocked` (403/429/bot challenge; can't verify). A site is only reported **dead** after failing two runs in a row; a first failure is **failing**. The script itself is report only: it never edits `showcase-data.json`.
+
+In the app, **Check Showcase Links** on `/db-mgmt` (under the showcase-data.json stats) runs the same check in a background thread and shows "n of m sites tested" progress; **View Link Report** (shown once results exist, grayed out during a run) opens `/link-report`, an in-app page built from `showcase-link-results.json` with a **Remove** button on Dead, Failing and Offsite rows, plus checkboxes and **Remove Selected (N)** in the Failing section only. Remove reuses the editor's `/editor/delete-preview` + `/editor/delete` (same itemized confirmation, same backup), then drops the site from the results file via `/link-report/forget`. **Reset Link History** (same visibility rules as View Link Report) moves the results file and HTML report to `~/.Trash` after a confirmation, so the next check runs as if it were the first. **Scan Unused Images** runs the read-only `entry_assets` scan (`GET /db-mgmt/asset-scan`) and lists image files no entry references. For full details see `docs/editor-reference.md`.
+
 ## Testing
 
 - **Visual testing via browser**: When making UI or layout changes, use the Claude in Chrome MCP tools to verify the result in the running app at `http://127.0.0.1:5555`.
-- **pytest suite**: 335 tests in `tests/` covering services, routes, and data integrity. Run with `source .venv/bin/activate && pytest` (or `pytest -v` for verbose). Uses `responses` to mock HTTP calls and `pytest-flask` for the test client.
+- **pytest suite**: 447 tests in `tests/` covering services, routes, and data integrity. Run with `source .venv/bin/activate && pytest` (or `pytest -v` for verbose). Uses `responses` to mock HTTP calls and `pytest-flask` for the test client.
 - **Path overrides for testing**: `app.py` uses `_get_path(key)` to read file paths from `app.config` with fallback to module-level constants. Tests set `app.config["BUNDLEDB_PATH"]`, `app.config["SHOWCASE_PATH"]`, etc. to temp directories. For `bwe_list.BWE_FILE`, tests use `monkeypatch.setattr`.
 - **Adding tests**: When adding new services or routes, add corresponding test files. Mock external HTTP with `@responses.activate`. Use the `client` fixture for route tests and `app` fixture to access temp paths.
 

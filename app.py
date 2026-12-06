@@ -3,6 +3,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import uuid
 from datetime import date, datetime, timezone
 from urllib.parse import urlparse
@@ -31,6 +32,8 @@ from services.showcase_output import (
     showcase_output_path,
     showcase_slug_for_site,
 )
+from services import showcase_links
+from services import entry_assets
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # 16MB upload limit
@@ -51,7 +54,7 @@ def cache_busting():
     """Provide static asset cache-busting timestamps to templates."""
     static_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
     versions = {}
-    for key, rel_path in [("css_version", "css/style.css"), ("js_version", "js/editor.js"), ("dbmgmt_js_version", "js/db_mgmt.js"), ("favicon_version", "img/favicon.svg")]:
+    for key, rel_path in [("css_version", "css/style.css"), ("js_version", "js/editor.js"), ("dbmgmt_js_version", "js/db_mgmt.js"), ("linkreport_js_version", "js/link_report.js"), ("favicon_version", "img/favicon.svg")]:
         try:
             versions[key] = int(os.path.getmtime(os.path.join(static_dir, rel_path)))
         except OSError:
@@ -71,6 +74,9 @@ SCREENSHOT_DIR = os.path.join(BUNDLEDB_DIR, "screenshots")
 SCREENSHOT_SCRIPT = os.path.join(_BASE_DIR, "scripts", "capture-screenshot.js")
 SVELTIACMS_SITES_PATH = os.path.join(_BASE_DIR, "data", "sveltiacms-sites.json")
 STASH_PATH = os.path.join(_BASE_DIR, "data", "stashed-entries.json")
+LINK_RESULTS_PATH = str(showcase_links.DEFAULT_RESULTS_PATH)
+LINK_REPORT_HTML_PATH = str(showcase_links.DEFAULT_OUTPUT_PATH)
+TRASH_DIR = os.path.expanduser("~/.Trash")
 
 
 def _get_path(key):
@@ -85,6 +91,10 @@ def _get_path(key):
         "BUNDLEDB_DIR": BUNDLEDB_DIR,
         "SVELTIACMS_SITES_PATH": SVELTIACMS_SITES_PATH,
         "STASH_PATH": STASH_PATH,
+        "LINK_RESULTS_PATH": LINK_RESULTS_PATH,
+        "LINK_REPORT_HTML_PATH": LINK_REPORT_HTML_PATH,
+        "TRASH_DIR": TRASH_DIR,
+        "ENTRY_ASSET_DIRS": entry_assets.DEFAULT_ASSET_DIRS,
     }
     return app.config.get(key, defaults.get(key, ""))
 
@@ -1246,7 +1256,19 @@ def _resolve_delete_plan(link, showcase_only=False):
                 "path": str(target),
             }
 
+    plan["assets"] = _plan_entry_assets(link, showcase_only)
     return plan
+
+
+def _plan_entry_assets(link, showcase_only):
+    """The entry's image files: which will be deleted, which are shared. Read-only."""
+    try:
+        return entry_assets.plan_asset_deletion(
+            link, showcase_only, _get_path("BUNDLEDB_PATH"), _get_path("SHOWCASE_PATH"),
+            dirs=_get_path("ENTRY_ASSET_DIRS"),
+        )
+    except (OSError, json.JSONDecodeError):
+        return []
 
 
 @app.route("/editor/delete-preview", methods=["POST"])
@@ -1290,6 +1312,10 @@ def editor_delete():
         _create_backup_with_pruning(_get_path("BUNDLEDB_PATH"), _get_path("BUNDLEDB_BACKUP_DIR"), "bundledb")
         _create_backup_with_pruning(_get_path("SHOWCASE_PATH"), _get_path("SHOWCASE_BACKUP_DIR"), "showcase-data")
 
+    # Work out the entry's image files while it is still in the data; they are
+    # deleted only after the data files have been written.
+    asset_plan = _plan_entry_assets(link, showcase_only)
+
     # Showcase-only delete: remove from showcase-data.json only
     if showcase_only:
         with open(_get_path("SHOWCASE_PATH"), "r") as f:
@@ -1304,6 +1330,7 @@ def editor_delete():
             "success": True,
             "backup_created": True,
             "showcase_output": delete_showcase_output(link),
+            "assets": entry_assets.delete_asset_files(asset_plan),
         })
 
     with open(_get_path("BUNDLEDB_PATH"), "r") as f:
@@ -1338,6 +1365,7 @@ def editor_delete():
         "success": True,
         "backup_created": True,
         "showcase_output": showcase_output_result,
+        "assets": entry_assets.delete_asset_files(asset_plan),
     })
 
 
@@ -1859,7 +1887,12 @@ def db_mgmt():
             sveltiacms_count = sum(1 for s in json.load(f) if not s.get("skip"))
     except (FileNotFoundError, json.JSONDecodeError):
         pass
-    return render_template("db_mgmt.html", stats=stats, backup_info=backup_info, sveltiacms_count=sveltiacms_count)
+    return render_template(
+        "db_mgmt.html", stats=stats, backup_info=backup_info,
+        sveltiacms_count=sveltiacms_count,
+        link_results_exist=os.path.exists(_get_path("LINK_RESULTS_PATH")),
+        link_check=_link_check_snapshot(),
+    )
 
 
 @app.route("/db-mgmt/commits")
@@ -2058,6 +2091,205 @@ def db_mgmt_sveltiacms_next():
     except (FileNotFoundError, json.JSONDecodeError):
         pass
     return jsonify({"error": "No queued sites"}), 404
+
+
+# ===== Showcase link check (background run + report page) =====
+#
+# One check at a time, run in a background thread. Progress lives in memory
+# only; the results file is written once, when the check finishes.
+
+_link_check_lock = threading.Lock()
+_link_check_state = {
+    "running": False,
+    "phase": None,       # "check" or "recheck"
+    "done": 0,
+    "total": 0,
+    "summary": None,     # summarize() output of the last finished run
+    "error": None,
+    "finished_at": None,
+}
+
+
+def _link_check_snapshot():
+    with _link_check_lock:
+        return dict(_link_check_state)
+
+
+def _run_link_check(showcase_path, results_path, report_path):
+    def on_progress(phase, done, total):
+        with _link_check_lock:
+            _link_check_state.update(phase=phase, done=done, total=total)
+
+    summary, error = None, None
+    try:
+        data = showcase_links.run_check(
+            showcase_path, results_path, quiet=True, progress=on_progress,
+        )
+        summary = data["summary"]
+        showcase_links.generate_report(results_path, report_path)
+    except Exception as e:  # report any failure to the page instead of dying silently
+        error = f"{type(e).__name__}: {e}"
+    with _link_check_lock:
+        _link_check_state.update(
+            running=False, summary=summary, error=error,
+            finished_at=datetime.now().isoformat(timespec="seconds"),
+        )
+
+
+@app.route("/db-mgmt/link-check", methods=["POST"])
+def db_mgmt_link_check():
+    """Start a showcase link check in the background."""
+    with _link_check_lock:
+        if _link_check_state["running"]:
+            return jsonify({"error": "A link check is already running"}), 409
+        _link_check_state.update(
+            running=True, phase="check", done=0, total=0,
+            summary=None, error=None, finished_at=None,
+        )
+    thread = threading.Thread(
+        target=_run_link_check,
+        args=(_get_path("SHOWCASE_PATH"), _get_path("LINK_RESULTS_PATH"),
+              _get_path("LINK_REPORT_HTML_PATH")),
+        daemon=True,
+    )
+    thread.start()
+    return jsonify({"ok": True})
+
+
+@app.route("/db-mgmt/link-check/status")
+def db_mgmt_link_check_status():
+    state = _link_check_snapshot()
+    state["results_exist"] = os.path.exists(_get_path("LINK_RESULTS_PATH"))
+    return jsonify(state)
+
+
+def _move_to_trash(path, trash_dir):
+    """Move *path* into the Trash, adding a time suffix if the name is taken."""
+    os.makedirs(trash_dir, exist_ok=True)
+    name = os.path.basename(path)
+    dest = os.path.join(trash_dir, name)
+    if os.path.exists(dest):
+        stem, ext = os.path.splitext(name)
+        dest = os.path.join(trash_dir, f"{stem} {datetime.now().strftime('%H-%M-%S-%f')}{ext}")
+    shutil.move(path, dest)
+    return dest
+
+
+@app.route("/db-mgmt/link-check/reset", methods=["POST"])
+def db_mgmt_link_check_reset():
+    """Forget all prior link check runs: move the results file and HTML report
+    to the Trash, so the next check runs as if it were the first."""
+    with _link_check_lock:
+        if _link_check_state["running"]:
+            return jsonify({"error": "A link check is running; reset after it finishes"}), 409
+        trashed = []
+        try:
+            for key in ("LINK_RESULTS_PATH", "LINK_REPORT_HTML_PATH"):
+                path = _get_path(key)
+                if os.path.exists(path):
+                    _move_to_trash(path, _get_path("TRASH_DIR"))
+                    trashed.append(os.path.basename(path))
+        except OSError as e:
+            return jsonify({"error": f"Could not move to Trash: {e}", "trashed": trashed}), 500
+        # The last run's summary describes history that no longer exists.
+        _link_check_state.update(phase=None, done=0, total=0, summary=None,
+                                 error=None, finished_at=None)
+    return jsonify({"ok": True, "trashed": trashed})
+
+
+@app.route("/db-mgmt/asset-scan")
+def db_mgmt_asset_scan():
+    """Read-only: image files (favicon/screenshot/og-image) no entry references."""
+    try:
+        orphans = entry_assets.find_orphans(
+            _get_path("BUNDLEDB_PATH"), _get_path("SHOWCASE_PATH"),
+            dirs=_get_path("ENTRY_ASSET_DIRS"),
+        )
+    except (OSError, json.JSONDecodeError) as e:
+        return jsonify({"error": f"Could not scan images: {e}"}), 500
+    images = [
+        {"kind": kind, "filename": name, "paths": [entry_assets.short_path(p) for p in paths]}
+        for kind, files in orphans.items() for name, paths in files.items()
+    ]
+    return jsonify({
+        "images": images,
+        "total_images": len(images),
+        "total_copies": sum(len(i["paths"]) for i in images),
+    })
+
+
+_LINK_REPORT_SECTIONS = [
+    ("dead", "Dead", "Failed two or more runs in a row (after an in-run recheck)."),
+    ("failing", "Failing (not yet confirmed)",
+     "Failed this run, including the recheck. Counted as dead if it fails again next run."),
+    ("review", "Offsite Redirects",
+     "Works, but lands on a different site: a moved domain, or a parked, for-sale or hijacked one."),
+    ("blocked", "Blocked (can't verify)",
+     "Answered 403/429 or a bot challenge. Probably alive."),
+]
+_LINK_REPORT_REMOVABLE = {"dead", "failing", "review"}
+
+
+@app.route("/link-report")
+def link_report():
+    """In-app showcase link report, read from the link checker's results file."""
+    results_path = _get_path("LINK_RESULTS_PATH")
+    if not os.path.exists(results_path):
+        return render_template("link_report.html", data=None, sections=[], summary=None)
+    data = showcase_links.load_results(results_path)
+
+    # Only report sites still in the showcase (they may have been deleted since
+    # the run), and mark which ones also live in bundledb so Remove can pick
+    # the right kind of delete.
+    try:
+        with open(_get_path("SHOWCASE_PATH"), "r") as f:
+            showcase_urls = {showcase_links._normalize_url(e["link"])
+                             for e in json.load(f) if e.get("link")}
+    except (OSError, json.JSONDecodeError):
+        showcase_urls = None
+    try:
+        with open(_get_path("BUNDLEDB_PATH"), "r") as f:
+            bundledb_links = {e.get("Link") for e in json.load(f)}
+    except (OSError, json.JSONDecodeError):
+        bundledb_links = set()
+
+    sites = {
+        url: entry for url, entry in data.get("sites", {}).items()
+        if showcase_urls is None or url in showcase_urls
+    }
+    sections = []
+    for status, heading, blurb in _LINK_REPORT_SECTIONS:
+        entries = sorted(
+            ({**e, "url": u, "in_bundledb": e.get("link") in bundledb_links}
+             for u, e in sites.items() if e.get("status") == status),
+            key=lambda e: (e.get("category") or "", (e.get("title") or "").casefold()),
+        )
+        sections.append({
+            "status": status, "heading": heading, "blurb": blurb,
+            "removable": status in _LINK_REPORT_REMOVABLE, "entries": entries,
+        })
+    return render_template(
+        "link_report.html", data=data, sections=sections,
+        summary=showcase_links.summarize(sites),
+    )
+
+
+@app.route("/link-report/forget", methods=["POST"])
+def link_report_forget():
+    """Drop a deleted site from the link check results file."""
+    payload = request.get_json() or {}
+    link = payload.get("link")
+    if not link:
+        return jsonify({"success": False, "error": "Missing link"}), 400
+    results_path = _get_path("LINK_RESULTS_PATH")
+    if not os.path.exists(results_path):
+        return jsonify({"success": True, "removed": False})
+    data = showcase_links.load_results(results_path)
+    removed = data.get("sites", {}).pop(showcase_links._normalize_url(link), None) is not None
+    if removed:
+        data["summary"] = showcase_links.summarize(data["sites"])
+        showcase_links.save_results(data, results_path)
+    return jsonify({"success": True, "removed": removed})
 
 
 if __name__ == "__main__":

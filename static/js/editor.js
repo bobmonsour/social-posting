@@ -183,6 +183,19 @@
       notAffected.push(row("build output", "not a site entry", ""));
     }
 
+    // Image files: deleted only when no other entry still uses them.
+    (plan.assets || []).forEach((a) => {
+      if (a.status === "delete") {
+        const n = a.paths.length;
+        willDelete.push(row(a.kind, a.filename, n + (n === 1 ? " copy" : " copies")));
+      } else if (a.status === "shared") {
+        notAffected.push(row(a.kind, a.filename, "still used by " + a.shared_by +
+          (a.shared_by === 1 ? " other entry" : " other entries")));
+      } else {
+        notAffected.push(row(a.kind, a.filename, "no copies on disk"));
+      }
+    });
+
     let html = "";
     if (willDelete.length) {
       html += '<div class="delete-plan-section"><h4>Will be deleted</h4>' +
@@ -2238,6 +2251,14 @@
             msg += " Removed _site/showcase/" + out.slug + "/.";
           } else if (out && out.status === "error") {
             msg += " Could not remove _site/showcase/" + out.slug + "/: " + out.error;
+          }
+          const assets = data.assets;
+          if (assets && assets.deleted.length) {
+            msg += " Deleted " + assets.deleted.length + " image file" +
+              (assets.deleted.length === 1 ? "" : "s") + ".";
+          }
+          if (assets && assets.errors.length) {
+            msg += " Could not delete " + assets.errors.map((e) => e.path).join(", ") + ".";
           }
           showStatus(msg, false);
           if (currentMode === "edit") {

@@ -1644,6 +1644,172 @@ button.btn-nav {
     margin: 0;
 }
 
+/* ===== Showcase link check (Database Stats) ===== */
+.linkcheck-controls {
+    margin-top: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+}
+
+.linkcheck-row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.linkcheck-progress {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--pico-muted-color);
+    font-variant-numeric: tabular-nums;
+}
+
+.linkcheck-progress.is-error,
+.linkreport-status.is-error {
+    color: #c62828;
+}
+
+button.btn-nav:disabled,
+.btn-nav.is-disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.btn-nav.is-disabled:hover {
+    background: var(--pico-primary-background);
+}
+
+.assetscan-results {
+    font-size: 0.85rem;
+    max-height: 40vh;
+    overflow-y: auto;
+}
+
+.assetscan-item {
+    margin: 0 0 0.25rem;
+}
+
+.assetscan-item summary {
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.assetscan-item ul {
+    margin: 0.2rem 0 0.4rem 1.25rem;
+    font-size: 0.8rem;
+    color: var(--pico-muted-color);
+    overflow-wrap: anywhere;
+}
+
+.assetscan-count,
+.assetscan-hint {
+    color: var(--pico-muted-color);
+    font-size: 0.8rem;
+}
+
+.assetscan-hint {
+    margin: 0.5rem 0 0;
+}
+
+/* ===== Showcase link report page ===== */
+.linkreport-blurb {
+    font-size: 0.85rem;
+    color: var(--pico-muted-color);
+    margin-bottom: 0.75rem;
+}
+
+.linkreport-status {
+    font-size: 0.9rem;
+    font-weight: 600;
+    margin-bottom: 1.5rem;
+}
+
+.linkreport-entry {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    border: 2px solid var(--pico-muted-border-color);
+    border-radius: var(--pico-border-radius);
+    padding: 0.6rem 0.75rem;
+    margin-bottom: 0.5rem;
+    background: var(--pico-card-background-color);
+}
+
+.linkreport-entry-main {
+    flex: 1;
+    min-width: 0;
+}
+
+.linkreport-title {
+    display: block;
+    font-weight: 600;
+    font-size: 0.95rem;
+}
+
+.linkreport-url {
+    display: block;
+    font-size: 0.8rem;
+    color: var(--pico-muted-color);
+    word-break: break-all;
+}
+
+.linkreport-meta {
+    font-size: 0.8rem;
+    color: var(--pico-muted-color);
+    margin: 0.2rem 0 0;
+    overflow-wrap: anywhere;
+}
+
+.linkreport-cat {
+    display: inline-block;
+    font-family: monospace;
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 0 0.35rem;
+    border-radius: 3px;
+    background: var(--pico-muted-border-color);
+    color: var(--pico-color);
+}
+
+.linkreport-entry .linkreport-remove {
+    flex-shrink: 0;
+}
+
+.linkreport-bulk {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0 0.75rem 0.6rem;
+}
+
+.linkreport-select-all {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0;
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.linkreport-select-all input,
+.linkreport-entry .linkreport-select {
+    margin: 0;
+    flex-shrink: 0;
+}
+
+.linkreport-bulk .btn-delete-entry:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.delete-plan-section.delete-plan-scroll {
+    max-height: 45vh;
+    overflow-y: auto;
+}
+
 /* ===== SveltiaCMS site list in modal ===== */
 .sveltiacms-site-list {
     display: flex;

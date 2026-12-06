@@ -35,6 +35,22 @@
     </div>
 </div>
 
+<!-- Reset link history confirmation -->
+<div id="link-reset-modal" class="deploy-modal-overlay" style="display: none;">
+    <div class="deploy-modal" style="max-width: 520px;">
+        <h3>Reset Link History?</h3>
+        <p>The next link check will run as if it were the first: no site can be marked dead, and the run count starts over.</p>
+        <p style="font-size: 0.85rem; color: var(--pico-muted-color);">
+            <code>showcase-link-results.json</code> and <code>showcase-link-report.html</code> are moved to the Trash.
+            Nothing in bundledb.json or showcase-data.json is touched.
+        </p>
+        <div class="delete-confirm-buttons">
+            <button type="button" id="link-reset-ok" class="btn-action btn-delete-entry">RESET</button>
+            <button type="button" id="link-reset-cancel" class="btn-action btn-secondary">Cancel</button>
+        </div>
+    </div>
+</div>
+
 <div class="dbmgmt-container">
 
     <!-- Database Statistics -->
@@ -58,6 +74,31 @@
                 <table class="dbmgmt-stats-table">
                     <tr><td>Total entries</td><td>{{ "{:,}".format(stats.showcase_total) }}</td></tr>
                 </table>
+                <div class="linkcheck-controls">
+                    <div class="linkcheck-row">
+                        <button type="button" id="btn-link-check" class="btn-nav"
+                                {% if link_check.running %}disabled{% endif %}
+                                data-running="{{ 'true' if link_check.running else 'false' }}">Check Showcase Links</button>
+                        <span id="link-check-progress" class="linkcheck-progress"></span>
+                    </div>
+                    <div class="linkcheck-row">
+                        <a href="/link-report" id="btn-link-report"
+                           class="btn-nav{% if link_check.running %} is-disabled{% endif %}"
+                           {% if link_check.running %}aria-disabled="true"{% endif %}
+                           {% if not link_results_exist %}style="display: none;"{% endif %}>View Link Report</a>
+                    </div>
+                    <div class="linkcheck-row">
+                        <button type="button" id="btn-link-reset" class="btn-nav"
+                                {% if link_check.running %}disabled{% endif %}
+                                {% if not link_results_exist %}style="display: none;"{% endif %}>Reset Link History</button>
+                        <span id="link-reset-msg" class="linkcheck-progress"></span>
+                    </div>
+                    <div class="linkcheck-row">
+                        <button type="button" id="btn-asset-scan" class="btn-nav">Scan Unused Images</button>
+                        <span id="asset-scan-summary" class="linkcheck-progress"></span>
+                    </div>
+                    <div id="asset-scan-results" class="assetscan-results" style="display: none;"></div>
+                </div>
             </div>
         </div>
     </fieldset>
