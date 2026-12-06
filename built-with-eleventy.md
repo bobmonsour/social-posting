@@ -178,6 +178,14 @@
 [Mat på Fat](https://www.matpafat.se/)
 [Geomedia Lab](https://geomedialab.org/)
 [Skedz](https://skedz.org/)
+[Cookbook](https://cookbook.talbs.me/)
+[Land and Expand](https://landandexpand.it/)
+[Sailing Mango](https://sailingmango.dk/)
+[The Peace Orchard](https://thepeaceorchard.co.uk/)
+[Pendium](https://pendium.rknight.me/)
+[sleepyadam.net](https://sleepyadam.net/)
+[GuerillaType](https://guerillatype.com/)
+[DjangoCon US](https://2027.djangocon.us/)
 
 - ALREADY POSTED -
 2026-07-19 [The Tampa Monitor](https://tampamonitor.com/) {B,M}

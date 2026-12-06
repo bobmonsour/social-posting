@@ -6914,5 +6914,41 @@
   "https://skedz.org/": {
     "cleared": "2026-11-27",
     "title": "Skedz"
+  },
+  "https://cookbook.talbs.me/": {
+    "cleared": "2026-11-30",
+    "title": "Cookbook"
+  },
+  "https://landandexpand.it/": {
+    "cleared": "2026-11-30",
+    "title": "Land and Expand"
+  },
+  "https://sailingmango.dk/": {
+    "cleared": "2026-11-30",
+    "title": "Sailing Mango"
+  },
+  "https://thepeaceorchard.co.uk/": {
+    "cleared": "2026-11-30",
+    "title": "The Peace Orchard"
+  },
+  "https://pendium.rknight.me/": {
+    "cleared": "2026-12-02",
+    "title": "Pendium"
+  },
+  "https://sleepyadam.net/": {
+    "cleared": "2026-12-02",
+    "title": "sleepyadam.net"
+  },
+  "https://www.andreacorinti.com/": {
+    "cleared": "2026-12-03",
+    "title": "Andrea Corinti"
+  },
+  "https://guerillatype.com/": {
+    "cleared": "2026-12-04",
+    "title": "GuerillaType"
+  },
+  "https://2027.djangocon.us/": {
+    "cleared": "2026-12-05",
+    "title": "DjangoCon US"
   }
 }
