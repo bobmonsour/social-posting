@@ -56,5 +56,9 @@
     "name": "Guidebook for Financial Inclusion",
     "url": "https://guidebook.financial-inclusion.ca/",
     "skip": true
+  },
+  {
+    "url": "https://www.ddart.it/",
+    "skip": true
   }
 ]

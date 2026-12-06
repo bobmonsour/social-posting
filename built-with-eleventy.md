@@ -186,6 +186,8 @@
 [sleepyadam.net](https://sleepyadam.net/)
 [GuerillaType](https://guerillatype.com/)
 [DjangoCon US](https://2027.djangocon.us/)
+[Erwan Badir](https://erwanbadir.com/)
+[antunesketch](https://antunesketch.com/)
 
 - ALREADY POSTED -
 2026-07-19 [The Tampa Monitor](https://tampamonitor.com/) {B,M}
